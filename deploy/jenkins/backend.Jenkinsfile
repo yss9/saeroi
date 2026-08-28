@@ -11,7 +11,7 @@ pipeline {
     }
 
     environment {
-        REPO_URL   = 'https://gitlab.example.com/<GROUP>/S15P21E104.git' // TODO
+        REPO_URL   = 'https://gitlab.example.com/team/saeroi.git'
         IMAGE      = 'circular-fashion/backend'
         DEPLOY_DIR = '/home/ubuntu/deploy' // deploy/master 가 clone 된 경로
     }
