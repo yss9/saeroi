@@ -9,7 +9,7 @@ pipeline {
     }
 
     environment {
-        REPO_URL   = 'https://gitlab.example.com/<GROUP>/S15P21E104.git' // TODO
+        REPO_URL   = 'https://gitlab.example.com/team/saeroi.git'
         IMAGE      = 'circular-fashion/ai'
         DEPLOY_DIR = '/home/ubuntu/deploy'
     }
