@@ -1451,6 +1451,7 @@ class MarketplaceApiTests {
     private void clean() {
         notificationRepository.deleteAll();
         materialEventRepository.deleteAll();
+        shippingRepository.deleteAll();
         tradeRepository.deleteAll();
         listingRepository.deleteAll();
         lockRepository.deleteAll();

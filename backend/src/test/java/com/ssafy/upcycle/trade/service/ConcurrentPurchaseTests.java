@@ -8,6 +8,7 @@ import com.ssafy.upcycle.material.entity.MaterialBalance;
 import com.ssafy.upcycle.material.entity.MaterialRootOrigin;
 import com.ssafy.upcycle.material.entity.MaterialType;
 import com.ssafy.upcycle.material.repository.MaterialBalanceRepository;
+import com.ssafy.upcycle.material.repository.MaterialEventRepository;
 import com.ssafy.upcycle.material.repository.MaterialLockRepository;
 import com.ssafy.upcycle.material.repository.MaterialRepository;
 import com.ssafy.upcycle.notification.repository.UserNotificationRepository;
@@ -17,6 +18,7 @@ import com.ssafy.upcycle.trade.entity.MaterialListing;
 import com.ssafy.upcycle.trade.entity.PaymentMethod;
 import com.ssafy.upcycle.trade.repository.MaterialListingRepository;
 import com.ssafy.upcycle.trade.repository.MaterialTradeRepository;
+import com.ssafy.upcycle.trade.repository.TradeShippingRepository;
 import com.ssafy.upcycle.user.entity.User;
 import com.ssafy.upcycle.user.entity.UserRole;
 import com.ssafy.upcycle.user.entity.UserWallet;
@@ -95,6 +97,12 @@ class ConcurrentPurchaseTests {
 
     @Autowired
     private UserNotificationRepository notificationRepository;
+
+    @Autowired
+    private MaterialEventRepository eventRepository;
+
+    @Autowired
+    private TradeShippingRepository shippingRepository;
 
     private Long listingId;
 
@@ -228,6 +236,8 @@ class ConcurrentPurchaseTests {
 
     private void clean() {
         notificationRepository.deleteAll();
+        eventRepository.deleteAll();
+        shippingRepository.deleteAll();
         tradeRepository.deleteAll();
         listingRepository.deleteAll();
         lockRepository.deleteAll();
