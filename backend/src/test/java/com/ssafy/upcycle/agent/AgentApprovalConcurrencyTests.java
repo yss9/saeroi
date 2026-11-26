@@ -77,6 +77,35 @@ class AgentApprovalConcurrencyTests {
         verifyRace(true);
     }
 
+    @Test
+    void observeUnlockedStartsWithoutAnArtificialWaitInTheAction() throws Exception {
+        when(executor.stalenessReason(any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(executor.runApproved(any(), any(), any(), any())).thenAnswer(invocation -> {
+            db.update("INSERT INTO portfolio_tool_effect(card_id) VALUES (?)", actionId);
+            return new AgentToolResult("{}", "observed");
+        });
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            for (int round = 0; round < 24; round++) {
+                if (round > 0) fixture();
+                var ready = new CountDownLatch(2);
+                var go = new CountDownLatch(1);
+                java.util.concurrent.Callable<String> task = () -> {
+                    ready.countDown();
+                    if (!go.await(6, TimeUnit.SECONDS)) throw new IllegalStateException("start timed out");
+                    long start = System.nanoTime();
+                    String outcome = attempt(false);
+                    return String.format(Locale.ROOT, "%s,%.4f", outcome, (System.nanoTime() - start) / 1e6);
+                };
+                var first = pool.submit(task);
+                var second = pool.submit(task);
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                go.countDown();
+                System.out.printf("APPROVALTIMING,%d,%s%n", round, first.get(10, TimeUnit.SECONDS));
+                System.out.printf("APPROVALTIMING,%d,%s%n", round, second.get(10, TimeUnit.SECONDS));
+            }
+        }
+    }
+
     private void verifyRace(boolean reject) throws Exception {
         var calls = new AtomicInteger();
         var firstExecuting = new CountDownLatch(1);
