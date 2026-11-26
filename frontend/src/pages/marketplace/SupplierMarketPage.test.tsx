@@ -21,6 +21,7 @@ import { SupplierMarketPage } from './SupplierMarketPage.tsx'
 const api = vi.hoisted(() => ({
   getMyMaterials: vi.fn(),
   getListings: vi.fn(),
+  getSupplierSummary: vi.fn(),
   getMaterial: vi.fn(),
 }))
 
@@ -29,6 +30,7 @@ vi.mock('../../features/inventory/api/getMyMaterials.ts', () => ({
 }))
 vi.mock('../../features/marketplace/api/getListings.ts', () => ({
   getListings: api.getListings,
+  getSupplierSummary: api.getSupplierSummary,
 }))
 vi.mock('../../features/material/api/getMaterial.ts', () => ({
   getMaterial: api.getMaterial,
@@ -95,11 +97,15 @@ function renderPage(path: string) {
 /**
  * 상태별로 다른 결과를 돌려준다.
  *
- * 요약 지표(useSupplierListingSummary)가 ON_SALE·SOLD_OUT·CANCELED 를 <b>따로</b> 묻는다 —
- * 서버가 기본으로 ON_SALE 만 주기 때문이다. 한 응답을 모든 호출에 돌려주면 세 건수가
- * 전부 같아져 집계 검사가 의미를 잃는다.
+ * 화면에 보이는 페이지와 서버가 판매자 전체에서 계산한 지표는 서로 다른 응답이다.
  */
 function mockByStatus(rows: Partial<Record<'ON_SALE' | 'SOLD_OUT' | 'CANCELED', Listing[]>>) {
+  const active = rows.ON_SALE ?? []
+  api.getSupplierSummary.mockResolvedValue({
+    onSale: active.length, soldOut: rows.SOLD_OUT?.length ?? 0, canceled: rows.CANCELED?.length ?? 0,
+    unrecorded: active.filter(row => row.chainListingId === null).length,
+    availableGram: active.reduce((sum, row) => sum + row.availableQuantity, 0),
+  })
   api.getListings.mockImplementation(async (params: { status?: string } = {}) => {
     const content = params.status ? (rows[params.status as keyof typeof rows] ?? []) : Object.values(rows).flat()
     return listingPage(content)
@@ -183,8 +189,7 @@ describe('등록 패널 접기', () => {
  * 요약 지표.
  *
  * 목록을 세어 보지 않아도 "지금 몇 건을 팔고 있고 손볼 것이 있는가" 가 바로 읽혀야 한다.
- * 상태별 건수는 서버가 세어 주지만(totalElements), <b>이력 미기록은 세어 주지 않는다</b> —
- * 그런 필터가 없어서 행을 받아 직접 센다.
+ * 서버 집계 응답이 상태별 지표와 미기록 안내에 반영되는지 확인한다.
  */
 describe('요약 지표', () => {
   it('상태별 건수를 보여준다', async () => {

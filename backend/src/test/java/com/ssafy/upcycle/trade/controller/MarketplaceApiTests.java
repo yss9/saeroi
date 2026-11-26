@@ -1318,6 +1318,46 @@ class MarketplaceApiTests {
         return request;
     }
 
+    @Test
+    void summarizesAllSellerListingsIncludingRowsBeyondOnePage() throws Exception {
+        // 30kg의 테스트 보유량 안에서 각 판매글이 고유한 잠금을 갖도록 정상 등록한다.
+        Long oldest = registerListing(250);
+        for (int index = 0; index < 100; index++) {
+            Long id = registerListing(100);
+            MaterialListing linked = listingRepository.findById(id).orElseThrow();
+            linked.assignChainListingId(id + 1000);
+            listingRepository.save(linked);
+        }
+        Long withdrawn = registerListing(100);
+        mockMvc.perform(delete("/api/v1/listings/" + withdrawn)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + sellerToken))
+                .andExpect(status().isOk());
+        Long depleted = registerListing(1000);
+        purchase(depleted, 1000);
+        assertThat(listingRepository.findById(oldest).orElseThrow().getChainListingId()).isNull();
+
+        mockMvc.perform(get("/api/v1/listings").param("size", "200")
+                        .param("sellerId", seller.getId().toString())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + sellerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(100))
+                .andExpect(jsonPath("$.data.totalElements").value(101));
+        mockMvc.perform(get("/api/v1/listings/me/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + sellerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.onSale").value(101))
+                .andExpect(jsonPath("$.data.soldOut").value(1))
+                .andExpect(jsonPath("$.data.canceled").value(1))
+                .andExpect(jsonPath("$.data.unrecorded").value(1))
+                .andExpect(jsonPath("$.data.availableGram").value(10250));
+        mockMvc.perform(get("/api/v1/listings/me/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.onSale").value(0))
+                .andExpect(jsonPath("$.data.availableGram").value(0))
+                .andExpect(jsonPath("$.data.unrecorded").value(0));
+    }
+
     private Long registerListing(long quantity) throws Exception {
         return createdListingId(listingRequest(quantity));
     }

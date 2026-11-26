@@ -6,6 +6,19 @@ export interface GetListingsParams extends ListingFilters {
   sort?: ListingSort
 }
 
+export interface SupplierListingSummary {
+  onSale: number
+  soldOut: number
+  canceled: number
+  unrecorded: number
+  availableGram: number
+}
+
+export async function getSupplierSummary(): Promise<SupplierListingSummary> {
+  const { data } = await apiClient.get<SupplierListingSummary>('/v1/listings/me/summary')
+  return data
+}
+
 /**
  * 판매 목록 조회.
  *

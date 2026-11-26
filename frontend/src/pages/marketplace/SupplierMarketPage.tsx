@@ -145,6 +145,9 @@ export function SupplierMarketPage() {
           icon={<WarningCircle weight="fill" />}
         />
       </div>
+      {summary.isPending && summary.error && (
+        <ErrorMessage error={summary.error} onRetry={() => void summary.refetch()} />
+      )}
 
       {isRegisterOpen && (
         <section id="console-register" className="console-panel console-register">
@@ -187,7 +190,7 @@ export function SupplierMarketPage() {
           onClick={() => changeTab(undefined)}
         >
           전체
-          <span className="console-tab__count">{countFor(undefined, summary)}</span>
+          <span className="console-tab__count">{summary.isPending ? '—' : countFor(undefined, summary)}</span>
         </button>
         {TABS.map((tab) => (
           <button
@@ -198,7 +201,7 @@ export function SupplierMarketPage() {
             onClick={() => changeTab(tab.status)}
           >
             {tab.label}
-            <span className="console-tab__count">{countFor(tab.status, summary)}</span>
+            <span className="console-tab__count">{summary.isPending ? '—' : countFor(tab.status, summary)}</span>
           </button>
         ))}
         {listings.data && (
