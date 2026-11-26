@@ -121,7 +121,7 @@ public class PendingActionService {
     @Transactional
     public void recordStep(Long userId, Long actionId, String resultJson) {
         AgentPendingAction action = pendingActions
-                .findById(actionId)
+                .findOwnedForUpdate(actionId, userId)
                 .orElseThrow(() -> new BusinessException(AgentErrorCode.AGENT_ACTION_NOT_FOUND));
         conversationService.require(userId, action.getConversationId());
 

@@ -68,7 +68,8 @@ public class AgentStepCardStore {
     public int expireTimedOut(Long conversationId) {
         LocalDateTime now = LocalDateTime.now(clock);
         int expired = 0;
-        for (AgentPendingAction action : open(conversationId)) {
+        for (AgentPendingAction action : pendingActions.findExpiredForUpdate(
+                conversationId, PendingActionStatus.PENDING, now)) {
             if (action.isExpiredAt(now)) {
                 action.expire();
                 expired++;
