@@ -109,6 +109,17 @@ public class TradeCommandService {
      */
     @Transactional
     public TradeResponse create(Long buyerId, TradeCreateRequest request) {
+        return create(buyerId, request, null);
+    }
+
+    private record ApprovedPrice(long perKg, long total) {}
+
+    @Transactional
+    public TradeResponse createAtApprovedPrice(Long buyerId, TradeCreateRequest request, long perKg, long total) {
+        return create(buyerId, request, new ApprovedPrice(perKg, total));
+    }
+
+    private TradeResponse create(Long buyerId, TradeCreateRequest request, ApprovedPrice approved) {
         requireBuyingCapableUser(buyerId);
 
         MaterialListing listing = listingLockRepository
@@ -131,6 +142,9 @@ public class TradeCommandService {
         String buyerWallet = activeWalletAddress(buyerId);
         long totalPrice = TradePricing.totalPrice(quantity, listing.getPricePerKg());
 
+        if (approved != null && (approved.perKg() != listing.getPricePerKg() || approved.total() != totalPrice)) {
+            throw new BusinessException(TradeErrorCode.TRADE_QUOTE_CHANGED);
+        }
         listing.reduceAvailable(quantity);
 
         MaterialTrade trade = tradeRepository.save(MaterialTrade.create(

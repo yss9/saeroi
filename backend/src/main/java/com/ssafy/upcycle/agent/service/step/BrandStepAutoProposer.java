@@ -10,6 +10,8 @@ import com.ssafy.upcycle.agent.service.AgentToolExecutor;
 import com.ssafy.upcycle.agent.service.AgentToolRegistry;
 import com.ssafy.upcycle.agent.service.OpenCards;
 import com.ssafy.upcycle.agent.tool.AgentTool;
+import com.ssafy.upcycle.agent.tool.AgentToolContext;
+import com.ssafy.upcycle.agent.tool.QuotedApprovalTool;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -146,11 +148,7 @@ public class BrandStepAutoProposer {
 
         Map<String, Object> arguments = auto.argumentsFor(step.referenceId(), auto.summaryFor(step.subject()));
         JsonNode argumentsNode = objectMapper.valueToTree(arguments);
-        // 도구가 제목을 쓰면 그것을 쓴다 — 모델이 띄운 카드와 같은 정보가 담긴다(가공 결과의 손실 같은 것).
-        String summary = executor
-                .serverSummaryFor(conversation, conversation.getBrandUserId(), auto.toolName(), argumentsNode)
-                .orElse(auto.summaryFor(step.subject()));
-        arguments = auto.argumentsFor(step.referenceId(), summary);
+
 
         // 같은 일에 카드가 이미 떠 있으면 건너뛴다. 판정은 모델 경로와 같은 것을 쓴다 —
         // 문이 둘인데 판정이 둘이면 그 사이로 중복이 들어온다.
@@ -176,10 +174,19 @@ public class BrandStepAutoProposer {
         }
 
         String payload;
-        try {
-            payload = objectMapper.writeValueAsString(arguments);
-        } catch (JsonProcessingException impossible) {
-            throw new IllegalStateException("Auto step payload must serialize", impossible);
+        String summary;
+        if (tool instanceof QuotedApprovalTool quoted) {
+            var card = quoted.quoteCard(new AgentToolContext(conversation.getBrandUserId(), conversation), argumentsNode);
+            summary = card.summary();
+            payload = card.payloadJson();
+        } else {
+            summary = executor.serverSummaryFor(conversation, conversation.getBrandUserId(), auto.toolName(), argumentsNode)
+                    .orElse(auto.summaryFor(step.subject()));
+            try {
+                payload = objectMapper.writeValueAsString(auto.argumentsFor(step.referenceId(), summary));
+            } catch (JsonProcessingException impossible) {
+                throw new IllegalStateException("Auto step payload must serialize", impossible);
+            }
         }
 
         // 카드의 종류와 서명 횟수는 도구에서 가져온다. 여기에 따로 적어 두면 도구가 바뀔 때

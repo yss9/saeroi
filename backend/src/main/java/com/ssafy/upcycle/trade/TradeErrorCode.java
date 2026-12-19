@@ -68,6 +68,7 @@ public enum TradeErrorCode implements ErrorCode {
             HttpStatus.FORBIDDEN, "TRADE_NOT_PARTICIPANT", "이 거래의 당사자가 아닙니다."),
     TRADE_WALLET_NOT_LINKED(
             HttpStatus.CONFLICT, "TRADE_WALLET_NOT_LINKED", "지갑이 연결되어 있지 않습니다."),
+    TRADE_QUOTE_CHANGED(HttpStatus.CONFLICT, "TRADE_QUOTE_CHANGED", "승인한 견적과 현재 금액이 다릅니다. 새 견적을 확인해 주세요."),
     TRADE_PRICE_OVERFLOW(
             HttpStatus.BAD_REQUEST, "TRADE_PRICE_OVERFLOW", "거래 금액을 계산할 수 없습니다."),
 
