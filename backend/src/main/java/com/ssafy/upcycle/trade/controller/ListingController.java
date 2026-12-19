@@ -4,6 +4,7 @@ import com.ssafy.upcycle.blockchain.dto.ChainLinkRequest;
 import com.ssafy.upcycle.common.response.ApiResponse;
 import com.ssafy.upcycle.trade.dto.ListingRegisterRequest;
 import com.ssafy.upcycle.trade.dto.ListingResponse;
+import com.ssafy.upcycle.trade.dto.SupplierListingSummary;
 import com.ssafy.upcycle.trade.dto.ListingSearchCondition;
 import com.ssafy.upcycle.trade.dto.PageResponse;
 import com.ssafy.upcycle.trade.service.ListingCommandService;
@@ -79,6 +80,12 @@ public class ListingController {
     public ApiResponse<PageResponse<ListingResponse>> search(
             @ModelAttribute ListingSearchCondition condition) {
         return ApiResponse.success(listingQueryService.search(condition));
+    }
+
+    /** 현재 판매자의 전체 판매글을 상태별로 집계한다. */
+    @GetMapping("/me/summary")
+    public ApiResponse<SupplierListingSummary> summary(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.success(listingQueryService.summarize(userId(jwt)));
     }
 
     /** 판매 글 상세. 소재 정보를 함께 담아 화면이 두 번 호출하지 않게 한다. */

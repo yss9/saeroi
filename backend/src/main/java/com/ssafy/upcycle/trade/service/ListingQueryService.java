@@ -5,6 +5,7 @@ import com.ssafy.upcycle.material.service.MaterialProcessHistoryResolver;
 import com.ssafy.upcycle.processing.entity.ProcessType;
 import com.ssafy.upcycle.trade.TradeErrorCode;
 import com.ssafy.upcycle.trade.dto.ListingResponse;
+import com.ssafy.upcycle.trade.dto.SupplierListingSummary;
 import com.ssafy.upcycle.trade.dto.ListingSearchCondition;
 import com.ssafy.upcycle.trade.dto.PageResponse;
 import com.ssafy.upcycle.trade.repository.ListingSearchQueryRepository;
@@ -37,6 +38,11 @@ public class ListingQueryService {
 
     private final ListingSearchQueryRepository listingSearchQueryRepository;
     private final MaterialProcessHistoryResolver processHistoryResolver;
+
+    @Transactional(readOnly = true)
+    public SupplierListingSummary summarize(Long sellerId) {
+        return listingSearchQueryRepository.summarize(sellerId);
+    }
 
     /** 조건에 맞는 판매 글을 페이지로 읽는다. */
     @Transactional(readOnly = true)

@@ -1,5 +1,24 @@
 package com.ssafy.upcycle.trade.service;
 
+import org.springframework.transaction.annotation.Transactional;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.assertj.core.api.Assertions;
+import java.time.LocalDateTime;
+import java.time.Duration;
+import jakarta.persistence.EntityManager;
+import com.ssafy.upcycle.trade.payment.PaymentGateway;
+import com.ssafy.upcycle.trade.payment.MockPaymentGateway;
+import com.ssafy.upcycle.common.exception.BusinessException;
+import com.ssafy.upcycle.agent.service.llm.ToolCall;
+import com.ssafy.upcycle.agent.service.AgentToolExecutor;
+import com.ssafy.upcycle.agent.service.AgentActionStore;
+import com.ssafy.upcycle.agent.repository.AgentPendingActionRepository;
+import com.ssafy.upcycle.agent.repository.AgentMessageRepository;
+import com.ssafy.upcycle.agent.repository.AgentConversationRepository;
+import com.ssafy.upcycle.agent.entity.AgentMessage;
+import com.ssafy.upcycle.agent.entity.AgentConversation;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ssafy.upcycle.material.dto.MaterialQuantityUnit;
@@ -8,6 +27,7 @@ import com.ssafy.upcycle.material.entity.MaterialBalance;
 import com.ssafy.upcycle.material.entity.MaterialRootOrigin;
 import com.ssafy.upcycle.material.entity.MaterialType;
 import com.ssafy.upcycle.material.repository.MaterialBalanceRepository;
+import com.ssafy.upcycle.material.repository.MaterialEventRepository;
 import com.ssafy.upcycle.material.repository.MaterialLockRepository;
 import com.ssafy.upcycle.material.repository.MaterialRepository;
 import com.ssafy.upcycle.notification.repository.UserNotificationRepository;
@@ -17,6 +37,7 @@ import com.ssafy.upcycle.trade.entity.MaterialListing;
 import com.ssafy.upcycle.trade.entity.PaymentMethod;
 import com.ssafy.upcycle.trade.repository.MaterialListingRepository;
 import com.ssafy.upcycle.trade.repository.MaterialTradeRepository;
+import com.ssafy.upcycle.trade.repository.TradeShippingRepository;
 import com.ssafy.upcycle.user.entity.User;
 import com.ssafy.upcycle.user.entity.UserRole;
 import com.ssafy.upcycle.user.entity.UserWallet;
@@ -95,6 +116,12 @@ class ConcurrentPurchaseTests {
 
     @Autowired
     private UserNotificationRepository notificationRepository;
+
+    @Autowired
+    private MaterialEventRepository eventRepository;
+
+    @Autowired
+    private TradeShippingRepository shippingRepository;
 
     private Long listingId;
 
@@ -188,6 +215,90 @@ class ConcurrentPurchaseTests {
         assertThat(tradeRepository.findAllByListingId(listingId)).hasSize(1);
     }
 
+    @ParameterizedTest
+    @CsvSource({"1000, 10000, true", "1000, 9000, false", "1100, 10000, false"})
+    void approvedPriceMustMatchBeforeStockIsReserved(long perKg, long total, boolean matches) {
+        Long buyerId = userRepository.findAll().stream().filter(user -> user.getRole() == UserRole.BRAND)
+                .findFirst().orElseThrow().getId();
+        if (matches) {
+            var trade = tradeCommandService.createAtApprovedPrice(buyerId, purchaseRequest(), perKg, total);
+            assertThat(trade.totalPrice()).isEqualTo(total);
+        } else {
+            Assertions.assertThatThrownBy(() ->
+                    tradeCommandService.createAtApprovedPrice(buyerId, purchaseRequest(), perKg, total))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("새 견적");
+        }
+        assertThat(tradeRepository.findAllByListingId(listingId)).hasSize(matches ? 1 : 0);
+        assertThat(listingRepository.findById(listingId).orElseThrow().getAvailableQuantity())
+                .isEqualTo(matches ? LISTED_QUANTITY - PURCHASE_QUANTITY : LISTED_QUANTITY);
+    }
+
+    @Test
+    @Transactional
+    void savedCardLeadsToOneReservedTradeAndMockPayment(
+            @Autowired AgentConversationRepository conversations,
+            @Autowired AgentMessageRepository messages,
+            @Autowired AgentPendingActionRepository cards,
+            @Autowired AgentToolExecutor executor,
+            @Autowired AgentActionStore actions,
+            @Autowired PaymentService paymentService,
+            @Autowired PaymentGateway gateway,
+            @Autowired EntityManager em,
+            @Autowired ObjectMapper json) throws Exception {
+        assertThat(gateway).isInstanceOf(MockPaymentGateway.class);
+        Long buyer = userRepository.findAll().stream().filter(u -> u.getRole() == UserRole.BRAND)
+                .findFirst().orElseThrow().getId();
+        var conversation = conversations.save(AgentConversation.start(buyer, "quote test"));
+        var now = LocalDateTime.now();
+        messages.save(AgentMessage.toolResult(conversation.getId(), 1,
+                "quote_trade", "lookup", json.createObjectNode().put("listingId", listingId).toString(), now));
+        var args = json.createObjectNode().put("listingId", listingId).put("quantityGram", PURCHASE_QUANTITY)
+                .put("receiverName", "fixture").put("receiverPhone", "sample").put("zipCode", "sample")
+                .put("address", "sample street");
+        var call = new ToolCall("buy", "purchase_material", args.toString());
+        var msg = messages.save(AgentMessage.assistantToolCall(conversation.getId(),
+                2, null, call.name(), call.id(), call.argumentsJson(), now));
+        String reply = executor.execute(conversation, buyer, call, msg, Duration.ofMinutes(5));
+        assertThat(reply).contains("AWAITING_USER_CONFIRMATION");
+        em.flush();
+        em.clear();
+        var card = cards.findByConversationIdOrderByIdAsc(conversation.getId()).getFirst();
+        assertThat(card.getStatus().name()).isEqualTo("PENDING");
+        assertThat(json.readTree(card.getPayloadJson()).get("totalPrice").longValue()).isEqualTo(10000L);
+        assertThat(tradeRepository.findAllByListingId(listingId)).isEmpty();
+        assertThat(listingRepository.findById(listingId).orElseThrow().getAvailableQuantity()).isEqualTo(12000L);
+        actions.apply(buyer, card.getId(), null);
+        em.flush();
+        em.clear();
+        assertThat(cards.findById(card.getId()).orElseThrow().getStatus().name()).isEqualTo("COMPLETED");
+        assertThat(tradeRepository.findAllByListingId(listingId)).singleElement().satisfies(trade -> {
+            assertThat(trade.getTotalPrice()).isEqualTo(10000L);
+            assertThat(trade.getPaymentReference()).isNotBlank();
+        });
+        assertThat(listingRepository.findById(listingId).orElseThrow().getAvailableQuantity()).isEqualTo(2000L);
+        var prepared = tradeRepository.findAllByListingId(listingId).getFirst();
+        var tradeId = prepared.getId();
+        paymentService.approve(buyer, tradeId, "synthetic-normal-confirmation");
+        em.flush();
+        em.clear();
+        var paid = tradeRepository.findById(tradeId).orElseThrow();
+        assertThat(paid.getListingId()).isEqualTo(listingId);
+        assertThat(paid.getBuyerId()).isEqualTo(buyer);
+        assertThat(paid.getQuantity()).isEqualTo(PURCHASE_QUANTITY);
+        assertThat(paid.getPaymentAmount()).isEqualTo(10000L);
+        assertThat(paid.getTotalPrice()).isEqualTo(paid.getPaymentAmount());
+        assertThat(paid.getStatus().name()).isEqualTo("PAID");
+        var stock = listingRepository.findById(listingId).orElseThrow().getAvailableQuantity();
+        var count = tradeRepository.findAllByListingId(listingId).size();
+        assertThat(stock).isEqualTo(2000L);
+        assertThat(count).isEqualTo(1);
+        assertThat(TradePricing.totalPrice(1500, 3333)).isEqualTo(4999);
+        assertThat(com.ssafy.upcycle.processing.entity.ProcessingEstimate.fee(3333, 1500)).isEqualTo(5000);
+        System.out.printf("C_NORMAL quantityGram=%d totalWon=%d approvedWon=%d status=%s stockGram=%d trades=%d%n",
+                paid.getQuantity(), paid.getTotalPrice(), paid.getPaymentAmount(), paid.getStatus(), stock, count);
+    }
+
     private enum Outcome {
         SUCCEEDED,
         REJECTED_AS_OVER_QUANTITY,
@@ -228,6 +339,8 @@ class ConcurrentPurchaseTests {
 
     private void clean() {
         notificationRepository.deleteAll();
+        eventRepository.deleteAll();
+        shippingRepository.deleteAll();
         tradeRepository.deleteAll();
         listingRepository.deleteAll();
         lockRepository.deleteAll();

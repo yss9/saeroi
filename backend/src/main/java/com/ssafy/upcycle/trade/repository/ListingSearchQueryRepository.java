@@ -5,14 +5,19 @@ import static com.ssafy.upcycle.trade.entity.QMaterialListing.materialListing;
 import static com.ssafy.upcycle.user.entity.QUser.user;
 
 import com.querydsl.core.BooleanBuilder;
+import com.querydsl.core.types.Projections;
 import com.querydsl.core.types.OrderSpecifier;
 import com.querydsl.core.types.Predicate;
 import com.querydsl.core.types.dsl.BooleanExpression;
+import com.querydsl.core.types.dsl.CaseBuilder;
+import com.querydsl.core.types.dsl.NumberExpression;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import com.ssafy.upcycle.material.entity.MaterialGenerationType;
 import com.ssafy.upcycle.material.entity.MaterialRootOrigin;
 import com.ssafy.upcycle.material.entity.MaterialType;
 import com.ssafy.upcycle.trade.dto.ListingResponse;
+import com.ssafy.upcycle.trade.dto.SupplierListingSummary;
+import com.ssafy.upcycle.trade.entity.ListingStatus;
 import com.ssafy.upcycle.trade.dto.ListingSearchCondition;
 import com.ssafy.upcycle.trade.dto.ListingSearchCondition.ListingSort;
 import java.util.List;
@@ -61,6 +66,24 @@ import org.springframework.stereotype.Repository;
 public class ListingSearchQueryRepository {
 
     private final JPAQueryFactory queryFactory;
+
+    public SupplierListingSummary summarize(Long sellerId) {
+        BooleanExpression onSale = materialListing.status.eq(ListingStatus.ON_SALE);
+        return queryFactory.select(Projections.constructor(SupplierListingSummary.class,
+                        countMatching(onSale),
+                        countMatching(materialListing.status.eq(ListingStatus.SOLD_OUT)),
+                        countMatching(materialListing.status.eq(ListingStatus.CANCELED)),
+                        countMatching(onSale.and(materialListing.chainListingId.isNull())),
+                        new CaseBuilder().when(onSale).then(materialListing.availableQuantity)
+                                .otherwise(0L).sum().coalesce(0L)))
+                .from(materialListing)
+                .where(materialListing.sellerId.eq(sellerId))
+                .fetchOne();
+    }
+
+    private static NumberExpression<Long> countMatching(BooleanExpression predicate) {
+        return new CaseBuilder().when(predicate).then(1L).otherwise(0L).sum().coalesce(0L);
+    }
 
     /**
      * 조건에 맞는 판매 글을 소재·판매자와 함께 페이지로 읽는다.

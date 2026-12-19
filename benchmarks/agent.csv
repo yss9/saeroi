@@ -1,0 +1,6 @@
+variant,distinct_cases,scored_repetitions,observations,state_per40,next_per40,tool_per40,completion_per40,required_write_per40,correct_write_per40,observed_write_per40,prompts_per40,granted_per40,tool_required_per40,tool_proposed_per40,read_calls_per40,rows_read_per40,unrelated_reads_per40,unrelated_rows_per40,screens_per40,elapsed_p50_ms,elapsed_p95_ms,resolver_p50_ms,resolver_p95_ms,payload_mean_bytes,external_model_calls,provider_cost,human_time,status
+B0,40,5,200,40,40,40,40,16,16,16,16,16,24,24,80,120,0,40,80,0.704,1.9062,0.5365,1.5624,,0,,,executed
+B1,40,5,200,6,6,7,6,16,5,5,6,5,24,27,0,0,0,0,0,0.9348,2.1958,0.7489,1.8676,1455.95,0,,,executed
+B2,40,5,200,26,26,26,26,16,14,14,16,14,24,24,160,120,64,80,0,0.9602,2.7765,0.7331,2.2571,1452.75,0,,,executed
+B3,40,5,200,40,40,40,40,16,16,16,16,16,24,24,160,120,64,80,0,0.9926,2.9269,0.7984,2.767,1236.35,0,,,executed
+B4,40,5,200,40,40,40,40,16,16,16,16,16,24,24,40,40,0,0,0,0.694,1.9018,0.5177,1.4584,608.25,0,,,executed

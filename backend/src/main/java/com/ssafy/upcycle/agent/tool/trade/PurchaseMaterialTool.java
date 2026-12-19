@@ -10,6 +10,7 @@ import com.ssafy.upcycle.agent.tool.AgentToolArgumentException;
 import com.ssafy.upcycle.agent.tool.AgentToolContext;
 import com.ssafy.upcycle.agent.tool.AgentToolResult;
 import com.ssafy.upcycle.agent.tool.PendingActionKind;
+import com.ssafy.upcycle.agent.tool.QuotedApprovalTool;
 import com.ssafy.upcycle.common.unit.Quantities;
 import com.ssafy.upcycle.material.dto.MaterialQuantityUnit;
 import com.ssafy.upcycle.trade.dto.ListingResponse;
@@ -43,7 +44,7 @@ import org.springframework.stereotype.Component;
  * 응답의 {@code redirectUrl} 로 카카오페이를 띄운다.
  */
 @Component
-public class PurchaseMaterialTool extends AbstractAgentTool {
+public class PurchaseMaterialTool extends AbstractAgentTool implements QuotedApprovalTool {
 
     private final TradeCommandService tradeCommand;
     private final PaymentService paymentService;
@@ -149,22 +150,22 @@ public class PurchaseMaterialTool extends AbstractAgentTool {
     public Map<String, Object> payloadExtras(AgentToolContext context, JsonNode arguments) {
         // **누구에게서 무엇을 사는지도 싣는다.** 판매자와 등급이 카드에 없으면, 모델이 말하지 않았을 때 담당자가
         // 확인할 곳이 없다 — 판매 글이 한 곳뿐이자 모델은 "폐데님 원단 10kg : 20,000원" 만 말했다.
-        return quote(arguments)
-                .map(quote -> {
-                    Map<String, Object> extras = new LinkedHashMap<>();
-                    extras.put("totalPrice", quote.totalPrice());
-                    extras.put("pricePerKg", quote.pricePerKg());
-                    extras.put("materialName", quote.materialName());
-                    if (quote.sellerName() != null) {
-                        extras.put("sellerName", quote.sellerName());
-                    }
-                    if (quote.grade() != null) {
-                        extras.put("grade", quote.grade());
-                    }
-                    extras.put("originText", quote.originText());
-                    return extras;
-                })
-                .orElse(Map.of());
+        return quote(arguments).map(this::displayFields).orElse(Map.of());
+    }
+
+    private Map<String, Object> displayFields(Quote quote) {
+        Map<String, Object> extras = new LinkedHashMap<>();
+        extras.put("totalPrice", quote.totalPrice());
+        extras.put("pricePerKg", quote.pricePerKg());
+        extras.put("materialName", quote.materialName());
+        if (quote.sellerName() != null) {
+            extras.put("sellerName", quote.sellerName());
+        }
+        if (quote.grade() != null) {
+            extras.put("grade", quote.grade());
+        }
+        extras.put("originText", quote.originText());
+        return extras;
     }
 
     /**
@@ -173,10 +174,40 @@ public class PurchaseMaterialTool extends AbstractAgentTool {
      */
     @Override
     public Optional<String> serverSummary(AgentToolContext context, JsonNode arguments) {
-        return quote(arguments).map(quote -> "%s %s 구매 · %,d원".formatted(
+        return quote(arguments).map(this::summary);
+    }
+
+    private String summary(Quote quote) {
+        return "%s %s 구매 · %,d원".formatted(
                 quote.materialName(),
                 Quantities.text(quote.quantityGram()),
-                quote.totalPrice()));
+                quote.totalPrice());
+    }
+
+    @Override
+    public Card quoteCard(AgentToolContext context, JsonNode arguments) {
+        Quote quote = quote(arguments).orElseThrow(() ->
+                new AgentToolArgumentException("구매 견적을 확인할 수 없습니다. 판매 글을 다시 조회해 주세요."));
+        var card = objectMapper.createObjectNode();
+        card.put("listingId", requiredPositiveLong(arguments, "listingId"));
+        card.put("quantityGram", quote.quantityGram());
+        for (String key : List.of("receiverName", "receiverPhone", "zipCode", "address")) {
+            card.put(key, requiredText(arguments, key));
+        }
+        card.put("addressDetail", optionalText(arguments, "addressDetail"));
+        displayFields(quote).forEach((key, value) -> card.set(key, objectMapper.valueToTree(value)));
+        String title = summary(quote);
+        card.put("summary", title);
+        return new Card(title, json(card));
+    }
+
+    @Override
+    protected long requiredPositiveLong(JsonNode arguments, String field) {
+        JsonNode node = arguments.path(field);
+        if (node.isNumber() && (!node.isIntegralNumber() || !node.canConvertToLong())) {
+            throw new AgentToolArgumentException(field + " 값은 정수여야 합니다.");
+        }
+        return super.requiredPositiveLong(arguments, field);
     }
 
     /** 판매 글에서 이 수량을 살 때의 값. 카드 요약과 부가 정보가 같은 계산을 쓴다. */
@@ -235,11 +266,9 @@ public class PurchaseMaterialTool extends AbstractAgentTool {
                     "receiverPhone": {"type": "string"},
                     "zipCode": {"type": "string"},
                     "address": {"type": "string"},
-                    "addressDetail": {"type": "string"},
-                    "summary": {"type": "string",
-                      "description": "담당자가 무엇에 결제하는지 한 줄로. 카드에 그대로 보인다. 예: 실크 원단 1kg 구매 (30,000원)"}
+                    "addressDetail": {"type": "string"}
                   },
-                  "required": ["listingId","quantityGram","receiverName","receiverPhone","zipCode","address","summary"],
+                  "required": ["listingId","quantityGram","receiverName","receiverPhone","zipCode","address"],
                   "additionalProperties": false
                 }""";
     }
@@ -272,7 +301,15 @@ public class PurchaseMaterialTool extends AbstractAgentTool {
                 requiredText(arguments, "address"),
                 optionalText(arguments, "addressDetail"));
 
-        TradeResponse trade = tradeCommand.create(context.userId(), request);
+        // Stored terms are comparison values only. The trade service computes the price under lock.
+        JsonNode total = arguments.path("totalPrice");
+        JsonNode unit = arguments.path("pricePerKg");
+        if (!total.isIntegralNumber() || !total.canConvertToLong() || total.longValue() < 0
+                || !unit.isIntegralNumber() || !unit.canConvertToLong() || unit.longValue() <= 0) {
+            throw new AgentToolArgumentException("승인 카드의 견적을 확인할 수 없습니다. 새 견적을 요청해 주세요.");
+        }
+        TradeResponse trade = tradeCommand.createAtApprovedPrice(context.userId(), request,
+                unit.longValue(), total.longValue());
         // 복귀 주소를 대화창으로 잡는다. 기본값(거래 상세)으로 보내면 결제 후 대화가 사라진다.
         PaymentReadyResponse payment =
                 paymentService.ready(context.userId(), trade.tradeId(), true);

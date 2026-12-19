@@ -10,6 +10,7 @@ import com.ssafy.upcycle.agent.entity.AgentPendingAction;
 import com.ssafy.upcycle.agent.repository.AgentPendingActionRepository;
 import com.ssafy.upcycle.agent.service.llm.ToolCall;
 import com.ssafy.upcycle.agent.tool.AgentTool;
+import com.ssafy.upcycle.agent.tool.QuotedApprovalTool;
 import com.ssafy.upcycle.agent.tool.AgentToolArgumentException;
 import com.ssafy.upcycle.agent.tool.AgentToolContext;
 import com.ssafy.upcycle.agent.tool.AgentToolResult;
@@ -220,14 +221,18 @@ public class AgentToolExecutor {
     /**
      * 카드를 띄우기 전 거절. 비어 있으면 카드를 만든다.
      *
-     * <p>여기서 던져진 예외는 카드를 막지 않는다 — 사전 점검이 흔들린다고 정상 흐름까지
-     * 세울 이유는 없다. 못 본 것은 승인 뒤 실행에서 다시 걸린다.
+     * <p>견적이 필요한 도구는 사전 점검에 실패하면 새 카드를 발급하지 않는다.
+     * 그 밖의 도구는 기존 정책에 따라 승인 뒤 실행 단계에서 다시 검사한다.
      */
     private Optional<AgentToolResult> refusalBeforeProposal(
             AgentTool tool, Long userId, AgentConversation conversation, JsonNode arguments) {
         try {
             return tool.refuseBeforeProposal(new AgentToolContext(userId, conversation), arguments);
         } catch (RuntimeException failure) {
+            if (tool instanceof QuotedApprovalTool) {
+                log.warn("Quote pre-check unavailable: tool={} reason={}", tool.name(), failure.getClass().getSimpleName());
+                return Optional.of(AgentToolResult.of(error("QUOTE_UNAVAILABLE", "거래 조건을 다시 확인해 주세요.")));
+            }
             log.warn(
                     "Agent pre-check failed, proposing anyway: name={} reason={}",
                     tool.name(),
@@ -268,15 +273,29 @@ public class AgentToolExecutor {
         AgentToolContext context = new AgentToolContext(userId, conversation);
         // **서버가 만든 요약이 있으면 그것을 쓴다.** 이 한 줄이 처리 뒤 대화에 남는 동의
         // 기록이라, 모델이 쓴 틀린 숫자가 거기 남으면 안 된다.
-        Optional<String> fromServer = serverSummary(tool, context, arguments);
-        String summary = fromServer.orElseGet(() -> summarize(tool, arguments));
+        String summary;
+        String payload;
+        if (tool instanceof QuotedApprovalTool quoted) {
+            try {
+                var card = quoted.quoteCard(context, arguments);
+                summary = card.summary();
+                payload = card.payloadJson();
+            } catch (RuntimeException unavailable) {
+                log.warn("Quote unavailable: tool={} reason={}", tool.name(), unavailable.getClass().getSimpleName());
+                return error("QUOTE_UNAVAILABLE", "구매 조건을 확인할 수 없습니다. 판매 글과 배송 정보를 다시 확인해 주세요.");
+            }
+        } else {
+            Optional<String> fromServer = serverSummary(tool, context, arguments);
+            summary = fromServer.orElseGet(() -> summarize(tool, arguments));
+            payload = withServerValues(tool, context, arguments, call.argumentsJson(), fromServer);
+        }
         AgentPendingAction action = pendingActions.save(AgentPendingAction.propose(
                 conversation.getId(),
                 toolCallMessage.getId(),
                 tool.pendingKind().actionType(),
                 tool.name(),
                 summary,
-                withServerValues(tool, context, arguments, call.argumentsJson(), fromServer),
+                payload,
                 tool.signatureSteps(),
                 LocalDateTime.now(clock).plus(actionTtl)));
 

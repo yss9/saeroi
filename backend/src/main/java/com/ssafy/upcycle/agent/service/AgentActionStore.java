@@ -47,6 +47,14 @@ public class AgentActionStore {
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
+    AgentPendingAction requireOwnedForUpdate(Long userId, Long actionId) {
+        // 소유자의 카드만 잠근다. 실패 시에는 기존 API의 작업·대화 오류 구분을 유지한다.
+        return pendingActions.findOwnedForUpdate(actionId, userId)
+                .orElseThrow(() -> new BusinessException(pendingActions.existsById(actionId)
+                        ? AgentErrorCode.AGENT_CONVERSATION_NOT_FOUND
+                        : AgentErrorCode.AGENT_ACTION_NOT_FOUND));
+    }
+
     /**
      * 승인 처리 결과. 대화를 이어갈지는 호출자가 트랜잭션 <b>밖에서</b> 판단한다.
      *
@@ -66,12 +74,10 @@ public class AgentActionStore {
      */
     @Transactional
     public Outcome apply(Long userId, Long actionId, String resultJson) {
-        AgentPendingAction action = pendingActions
-                .findById(actionId)
-                .orElseThrow(() -> new BusinessException(AgentErrorCode.AGENT_ACTION_NOT_FOUND));
+        AgentPendingAction action = requireOwnedForUpdate(userId, actionId);
 
-        // 액션 id 만으로는 소유자를 알 수 없다. 대화를 통해 확인한다 — require() 가
-        // 소유자 조건을 쿼리에 박아 두고 있어 남의 액션이면 여기서 not-found 가 난다.
+        // 같은 카드의 승인·거절은 이 트랜잭션이 끝난 뒤 최신 상태를 읽는다.
+        // 모델이 다음 대화를 작성하는 일은 호출자의 트랜잭션 밖에 남겨 둔다.
         AgentConversation conversation =
                 conversationService.require(userId, action.getConversationId());
 
@@ -168,9 +174,7 @@ public class AgentActionStore {
      */
     @Transactional
     public void recordFailure(Long userId, Long actionId) {
-        AgentPendingAction action = pendingActions
-                .findById(actionId)
-                .orElseThrow(() -> new BusinessException(AgentErrorCode.AGENT_ACTION_NOT_FOUND));
+        AgentPendingAction action = requireOwnedForUpdate(userId, actionId);
         conversationService.require(userId, action.getConversationId());
 
         if (action.isPending()) {
@@ -211,9 +215,7 @@ public class AgentActionStore {
      */
     @Transactional
     public Rejection recordUserRejection(Long userId, Long actionId) {
-        AgentPendingAction action = pendingActions
-                .findById(actionId)
-                .orElseThrow(() -> new BusinessException(AgentErrorCode.AGENT_ACTION_NOT_FOUND));
+        AgentPendingAction action = requireOwnedForUpdate(userId, actionId);
         AgentConversation conversation =
                 conversationService.require(userId, action.getConversationId());
 
