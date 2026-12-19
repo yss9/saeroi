@@ -242,6 +242,7 @@ class ConcurrentPurchaseTests {
             @Autowired AgentPendingActionRepository cards,
             @Autowired AgentToolExecutor executor,
             @Autowired AgentActionStore actions,
+            @Autowired PaymentService paymentService,
             @Autowired PaymentGateway gateway,
             @Autowired EntityManager em,
             @Autowired ObjectMapper json) throws Exception {
@@ -276,6 +277,26 @@ class ConcurrentPurchaseTests {
             assertThat(trade.getPaymentReference()).isNotBlank();
         });
         assertThat(listingRepository.findById(listingId).orElseThrow().getAvailableQuantity()).isEqualTo(2000L);
+        var prepared = tradeRepository.findAllByListingId(listingId).getFirst();
+        var tradeId = prepared.getId();
+        paymentService.approve(buyer, tradeId, "synthetic-normal-confirmation");
+        em.flush();
+        em.clear();
+        var paid = tradeRepository.findById(tradeId).orElseThrow();
+        assertThat(paid.getListingId()).isEqualTo(listingId);
+        assertThat(paid.getBuyerId()).isEqualTo(buyer);
+        assertThat(paid.getQuantity()).isEqualTo(PURCHASE_QUANTITY);
+        assertThat(paid.getPaymentAmount()).isEqualTo(10000L);
+        assertThat(paid.getTotalPrice()).isEqualTo(paid.getPaymentAmount());
+        assertThat(paid.getStatus().name()).isEqualTo("PAID");
+        var stock = listingRepository.findById(listingId).orElseThrow().getAvailableQuantity();
+        var count = tradeRepository.findAllByListingId(listingId).size();
+        assertThat(stock).isEqualTo(2000L);
+        assertThat(count).isEqualTo(1);
+        assertThat(TradePricing.totalPrice(1500, 3333)).isEqualTo(4999);
+        assertThat(com.ssafy.upcycle.processing.entity.ProcessingEstimate.fee(3333, 1500)).isEqualTo(5000);
+        System.out.printf("C_NORMAL quantityGram=%d totalWon=%d approvedWon=%d status=%s stockGram=%d trades=%d%n",
+                paid.getQuantity(), paid.getTotalPrice(), paid.getPaymentAmount(), paid.getStatus(), stock, count);
     }
 
     private enum Outcome {
