@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ssafy.upcycle.agent.AgentErrorCode;
 import com.ssafy.upcycle.agent.dto.ConversationDetailResponse;
 import com.ssafy.upcycle.agent.entity.AgentPendingAction;
-import com.ssafy.upcycle.agent.repository.AgentPendingActionRepository;
 import com.ssafy.upcycle.common.exception.BusinessException;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -35,7 +34,6 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class PendingActionService {
 
-    private final AgentPendingActionRepository pendingActions;
     private final AgentConversationService conversationService;
     private final AgentActionStore actionStore;
     private final AgentChatService chatService;
@@ -120,9 +118,7 @@ public class PendingActionService {
      */
     @Transactional
     public void recordStep(Long userId, Long actionId, String resultJson) {
-        AgentPendingAction action = pendingActions
-                .findOwnedForUpdate(actionId, userId)
-                .orElseThrow(() -> new BusinessException(AgentErrorCode.AGENT_ACTION_NOT_FOUND));
+        AgentPendingAction action = actionStore.requireOwnedForUpdate(userId, actionId);
         conversationService.require(userId, action.getConversationId());
 
         LocalDateTime now = LocalDateTime.now(clock);
